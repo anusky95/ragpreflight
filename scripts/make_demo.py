@@ -22,6 +22,20 @@ FILLER_2024 = (
     "payment if the request is made at least two hours before departure. "
 )
 
+FILLER_MORE = (
+    "Changes made within 24 hours of booking are free on every fare type, provided the flight departs at least "
+    "seven days later. Seat selection, extra legroom and priority boarding are sold separately and are refunded "
+    "only when SkyFare Air cancels or significantly delays the flight. Travel credits are issued in the name of "
+    "the original passenger, are valid for twelve months from the date of issue, and can be combined with a card "
+    "payment for a new booking. Group bookings of ten or more passengers follow the separate group terms sent "
+    "with the booking confirmation. "
+    "When a flight is cancelled by SkyFare Air, customers may choose rebooking on the next available flight at no "
+    "cost or a refund of the unused portion of the ticket. Delays of more than three hours entitle customers to a "
+    "meal voucher, and overnight delays to hotel accommodation arranged by the airport team. Compensation under "
+    "passenger rights regulations is assessed separately from refunds and is paid by bank transfer. Receipts for "
+    "reasonable expenses should be kept and uploaded with the claim within sixty days of the disruption. "
+)
+
 POLICY_2022 = """---
 title: Fares and Refunds Policy
 owner: Customer Policy Team
@@ -103,8 +117,8 @@ Lounges close 30 minutes before the last scheduled departure from that terminal.
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "refund-policy-2022.md").write_text(POLICY_2022.format(filler=FILLER_2024 * 3), encoding="utf-8")
-    (OUT / "refund-policy-2024.md").write_text(POLICY_2024.format(filler=FILLER_2024 * 3), encoding="utf-8")
+    (OUT / "refund-policy-2022.md").write_text(POLICY_2022.format(filler=FILLER_2024 + FILLER_MORE), encoding="utf-8")
+    (OUT / "refund-policy-2024.md").write_text(POLICY_2024.format(filler=FILLER_2024 + FILLER_MORE), encoding="utf-8")
     (OUT / "fees-at-a-glance.html").write_text(FARES_HTML, encoding="utf-8")
     (OUT / "support-escalation-notes.txt").write_text(NOTES_TXT, encoding="utf-8")
     (OUT / "lounge-access.md").write_text(LOUNGE_MD, encoding="utf-8")

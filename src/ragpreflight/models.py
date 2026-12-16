@@ -25,6 +25,7 @@ class Page:
     text: str
     image_count: int = 0
     line_offset: int = 0  # lines before this text in the source file (e.g. stripped frontmatter)
+    unmapped: int = 0  # glyphs drawn on the page that have no Unicode value (lost on extraction)
 
 
 @dataclass
@@ -34,6 +35,9 @@ class Document:
     pages: list[Page]
     metadata: dict[str, str] = field(default_factory=dict)  # title, author, date, owner, ...
     read_error: str | None = None
+    # Text a parser extracts but a human reader does not see: [{"page": 3, "how": "white", "text": "..."}].
+    # Filled by readers (PDF text objects, DOCX run formatting, HTML/CSS); checked by checks/injection.py.
+    hidden: list[dict] = field(default_factory=list)
 
     @property
     def text(self) -> str:
