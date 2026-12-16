@@ -857,6 +857,20 @@ def _accept(a: _Doc, b: _Doc, sim: float) -> bool:
     return False
 
 
+def _template_instances(a: _Doc, b: _Doc) -> bool:
+    """Two fillings of one template (NDA for Acme vs NDA for Globex): the words that differ are names,
+    numbers or dates. Those are different documents, not copies; retrieval must keep both."""
+    wa, wb = set(_RE_WORD.findall(a.text)), set(_RE_WORD.findall(b.text))
+    diff = wa ^ wb
+
+    def specific(ws: set) -> int:
+        return sum(1 for w in ws if any(c.isdigit() for c in w) or w[:1].isupper())
+
+    if not diff or min(specific(wa - wb), specific(wb - wa)) < 2:  # "Form #1" vs "Form #2" is a copy
+        return False
+    return specific(diff) / len(diff) >= 0.5
+
+
 def _is_period_family(members: list[_Doc], sims: dict[tuple[int, int], float]) -> bool:
     keys = {m.name.key for m in members}
     if len(keys) != 1 or not next(iter(keys)):
@@ -1142,7 +1156,7 @@ def _run_inner(docs: list[Document], root: Path) -> list[Finding]:
     near = _UF(len(reps))
     near_sim: dict[int, float] = {}
     for (x, y), sim in sims_local.items():
-        if sim >= NEAR_DUP_SIM and uf.find(x) != uf.find(y):
+        if sim >= NEAR_DUP_SIM and uf.find(x) != uf.find(y) and not _template_instances(reps[x], reps[y]):
             near.union(x, y)
             near_sim[x] = max(near_sim.get(x, 0), sim)
             near_sim[y] = max(near_sim.get(y, 0), sim)
