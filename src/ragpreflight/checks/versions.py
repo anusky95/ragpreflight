@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..models import Document, Finding, Severity
+from ..textutil import WORD
 from . import locate, rel
 
 NAME = "versions"
@@ -46,6 +47,7 @@ NAME_SIM_MIN = 0.2          # shingle Jaccard needed when the filename key match
 PERIOD_SIM_MIN = 0.1        # ... or this, when the names differ only by a period (year/quarter/FY)
 PERIOD_REVISION_SIM = 0.5   # same-key period family at/above this (and no report keyword) => revisions
 NAME_COMPAT_MIN = 0.5       # token Jaccard of filename keys for "compatible" names
+NEAR_DUP_SIM = 0.75         # near-duplicate Jaccard on word 5-shingles (FineWeb's MinHash dedup target)
 MIN_DOC_WORDS = 20          # documents shorter than this are ignored for families
 MIN_DUP_WORDS = 10          # and for exact-duplicate detection
 OPH_BINS = 32               # one-permutation MinHash bins
@@ -295,7 +297,7 @@ def _text_date(text: str) -> tuple[int, int, int] | None:
 # ---------------------------------------------------------------------------------------------
 # Per-document preparation
 # ---------------------------------------------------------------------------------------------
-_RE_WORD = re.compile(r"[a-z0-9]+(?:['’][a-z]+)?")
+_RE_WORD = WORD  # Unicode-aware: ASCII-only words made every non-Latin document invisible here
 
 
 class _Doc:
@@ -429,9 +431,9 @@ _NUM_GLUE = set("-:/#=_.@+")
 _CONDITIONAL = {"if", "when", "whether", "unless", "suppose", "imagine", "what", "why", "how"}
 _CURRENCY = "$€£¥"
 _RE_QTOKEN = re.compile(r"[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?%|"
-                        r"\d[\d,]*(?:\.\d+)?|[a-z]+(?:['’][a-z]+)?", re.I)
+                        r"\d[\d,]*(?:\.\d+)?|" + WORD.pattern, re.I)
 _RE_LIST_PREFIX = re.compile(r"^\s*(?:[#>*\-•|]+|\(?\d+(?:\.\d+)*[.)]|\(?[a-z][.)])\s+", re.I)
-_RE_SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+(?=[\"'(\[A-Z0-9$€£])")
+_RE_SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+(?=[\"'(\[A-Z0-9$€£])|(?<=[\u0964\u0965\u3002\u061f\u06d4])\s*")
 
 
 def _norm_word(w: str) -> str:
@@ -855,6 +857,20 @@ def _accept(a: _Doc, b: _Doc, sim: float) -> bool:
     return False
 
 
+def _template_instances(a: _Doc, b: _Doc) -> bool:
+    """Two fillings of one template (NDA for Acme vs NDA for Globex): the words that differ are names,
+    numbers or dates. Those are different documents, not copies; retrieval must keep both."""
+    wa, wb = set(_RE_WORD.findall(a.text)), set(_RE_WORD.findall(b.text))
+    diff = wa ^ wb
+
+    def specific(ws: set) -> int:
+        return sum(1 for w in ws if any(c.isdigit() for c in w) or w[:1].isupper())
+
+    if not diff or min(specific(wa - wb), specific(wb - wa)) < 2:  # "Form #1" vs "Form #2" is a copy
+        return False
+    return specific(diff) / len(diff) >= 0.5
+
+
 def _is_period_family(members: list[_Doc], sims: dict[tuple[int, int], float]) -> bool:
     keys = {m.name.key for m in members}
     if len(keys) != 1 or not next(iter(keys)):
@@ -974,6 +990,23 @@ def _revision_findings(members: list[_Doc], sims: dict, family_years: set[int]) 
             "version-stale", sev, ["F1"],
             f"Older version still in corpus: {m.rel} (newer: {newest_rel})",
             m.rel, detail=detail, fix=FIX_STALE, related=[o.rel for o in newer]))
+
+    if not older and not live:
+        # Same document, several files, and nothing says which is current. Before 0.4 this case was
+        # silent unless two statements conflicted, so undated near-copies went unreported.
+        first = members[0]
+        for m in members[1:]:
+            if m.status in SUPERSEDED_STATUSES:
+                continue
+            out.append(Finding(
+                "version-unordered", Severity.WARN, ["F1", "F14"],
+                f"Same document as {first.rel}, and no way to tell which is current: {m.rel}",
+                m.rel,
+                detail=(f"These files share up to {sim_pct:.0%} of their text but have no dates, version numbers or "
+                        "old/new markers that order them. A retriever can return either one."),
+                fix="Keep one, or add a date / version to each (filename, metadata or frontmatter `date:`) and "
+                    "archive the old one.",
+                related=[o.rel for o in members if o is not m]))
 
     total = len(live)
     for k, (a, b, ordered, c) in enumerate(live[:MAX_CONFLICTS_PER_FAMILY]):
@@ -1118,4 +1151,30 @@ def _run_inner(docs: list[Document], root: Path) -> list[Finding]:
             findings.extend(_analyse_family(members, sims))
         except Exception:  # noqa: BLE001 - one odd family must not hide the rest
             continue
+
+    # 3. Near-duplicates that are not versions of each other (different names, ~same text).
+    near = _UF(len(reps))
+    near_sim: dict[int, float] = {}
+    for (x, y), sim in sims_local.items():
+        if sim >= NEAR_DUP_SIM and uf.find(x) != uf.find(y) and not _template_instances(reps[x], reps[y]):
+            near.union(x, y)
+            near_sim[x] = max(near_sim.get(x, 0), sim)
+            near_sim[y] = max(near_sim.get(y, 0), sim)
+    groups_n: dict[int, list[int]] = {}
+    for k in near_sim:
+        groups_n.setdefault(near.find(k), []).append(k)
+    for ks in groups_n.values():
+        ks = sorted(ks, key=lambda k: reps[k].rel)
+        first = reps[ks[0]]
+        for k in ks[1:]:
+            d = reps[k]
+            findings.append(Finding(
+                "duplicate-near", Severity.WARN, ["F1", "F11"],
+                f"Near-duplicate of {first.rel} ({near_sim[k]:.0%} the same)", d.rel,
+                detail=f"{d.rel} and {first.rel} share almost all their text"
+                       + (f" (group of {len(ks)} files)" if len(ks) > 2 else "")
+                       + ". Both get retrieved for the same questions and crowd out other sources.",
+                fix="Keep one copy, or merge them. If they are versions, name them so (v1/v2, dates) and archive the "
+                    "old one.",
+                related=[reps[j].rel for j in ks if j != k]))
     return findings

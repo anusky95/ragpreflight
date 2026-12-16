@@ -33,6 +33,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .checks import chunking, pii
+from .checks.extraction import _CID, _CONTROL, _FFFD, _MOJIBAKE
 from .models import Document, Finding, Page, Report, Severity
 from .scan import verdict
 
@@ -43,7 +44,9 @@ ORDER_KEYS = ("start_index", "chunk_index", "index", "seq", "position", "chunk_i
 PAGE_KEYS = ("page", "page_number", "page_label")
 TINY_WORDS = 5
 MAX_TOKENS_DEFAULT = 8191  # OpenAI text-embedding-3-*; many open models read only 512
-_GARBLED = re.compile(r"�|\(cid:\d+\)|[\x00-\x08\x0b\x0e-\x1f\x7f]")
+# same character-level signals as the document check (one definition): replacement chars, (cid:N),
+# control chars that are not lost bullets, mojibake
+_GARBLED = re.compile("|".join(r.pattern for r in (_FFFD, _CID, _CONTROL, _MOJIBAKE)))
 _TERMINAL = re.compile(r"[.!?:;)\]\"'”’]\s*$")
 
 

@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-16
+
+Built after testing 0.3.0 on a private 1,375-PDF corpus, where it missed injected OCR noise, repeated
+paragraphs and everything in Indic text, and after a mutation audit of the test suite.
+
+### Added
+- **Hidden text and prompt injection** (`injection`): PDF text that is white-on-white, invisible (render
+  mode 3), under 1pt, transparent or off the page (OCR text layers over scans and white text on dark boxes
+  stay silent); CSS-hidden HTML; Word hidden runs; Unicode tag-character smuggling (decoded); zero-width and
+  bidi characters; visible text addressed to an AI. Findings `hidden-instructions`, `hidden-text`,
+  `unicode-smuggling`, `invisible-chars`, `prompt-injection`.
+- **OCR noise** (`ocr`): `extraction-ocr-noise` finds `1/l`, `0/o`, `rn/m`, `cl/d`, `vv/w` confusions using
+  the corpus as its own dictionary.
+- **Repetition** (`repetition`): `duplicate-content` for passages repeated inside a file (exact-substring
+  spans plus the Gopher duplicate-line ratio, running headers excluded).
+- **Language and script** (`language`): `script-legacy-font` (Kruti Dev, Bijoy, Bamini), `script-broken`
+  (detached Indic vowel signs, dotted circles), `extraction-unmapped-glyphs`, `language-mixed`, and a
+  corpus-level `language-profile`.
+- `duplicate-near` (near-copies that are not versions) and `version-unordered` (copies of one document with
+  nothing to say which is current).
+- **Agent surfaces:** `ragpreflight mcp` (MCP server, read-only tools `scan_documents`, `check_text`,
+  `sanitize_text`, `explain_failure`); Python `gate()`, `check_text()`, `check_texts()`, `sanitize_text()`;
+  `ragpreflight.integrations.preflight()` for LangChain / LlamaIndex / Haystack documents and
+  `llamaindex_transform()`; `--format sarif`; a published JSON Schema (`ragpreflight schema`) with
+  `schema_version`, per-document verdicts and finding fingerprints; Action input `sarif`.
+- `bench/`: license-clean generated benchmark with planted failures and hard negatives; prints precision and
+  recall per check.
+
+### Fixed
+- Hidden-text placement now maps objects inside Form XObjects (embedded figures) through the form matrix
+  and uses the crop box. Without this, 28 of 50 real arXiv papers were wrongly flagged "placed off the page".
+  Hidden text found only inside figures is INFO; a chat-template token or persona line alone in visible text
+  is INFO (LLM papers quote them). See `docs/evaluation.md`.
+- `chunks` garbled-text detection now shares the document check's patterns, so lost bullet glyphs no longer
+  count as garbage.
+- Version and duplicate detection tokenised words with `[a-z0-9]`, so documents in Hindi, Bengali, Chinese,
+  Arabic etc. had no words and were never compared. Words are now Unicode-aware (combining marks kept).
+- A family of undated copies with no conflicting statements produced no finding at all.
+- The demo refund policies contained one paragraph pasted three times (caught by the new repetition check).
+- README described a `fixed-512` default chunker; the default is LangChain's recursive splitter.
+
+### Tests
+- 15 precision guards that could be removed without any test failing (Luhn validation, number-row guard,
+  contact threshold, qualifier window, policy density, orphan-heading window, heading length, control-char
+  floor, stopword share, table share, single-line tables, shingle size, name-similarity floor) now each
+  have a negative test.
+
 ## [0.3.0] — 2026-11-17
 
 Complete rewrite. Same name, sharper job: lint the documents an AI system will read, before it reads them.

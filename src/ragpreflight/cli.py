@@ -15,11 +15,11 @@ from rich.console import Console
 
 from . import __version__
 from .models import Severity
-from .report import fancy, print_terminal, to_html, to_json, to_markdown
+from .report import fancy, print_terminal, to_html, to_json, to_markdown, to_sarif
 from .scan import scan
 from .taxonomy import COVERED, MODES, PAPER_URL
 
-COMMANDS = {"scan", "view", "chunks", "ab", "demo", "explain", "coverage", "--help", "-h", "--version"}
+COMMANDS = {"scan", "view", "chunks", "ab", "demo", "explain", "coverage", "mcp", "schema", "--help", "-h", "--version"}
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -59,7 +59,7 @@ def _run(path: str, fmt: str, out: str | None, fail_on: str, only: str | None, s
     def html_for_out(r):  # links to source files relative to where the report is saved
         return to_html(r, Path(out).resolve().parent if out else None)
 
-    rendered = {"json": to_json, "md": to_markdown, "html": html_for_out}.get(fmt)
+    rendered = {"json": to_json, "md": to_markdown, "html": html_for_out, "sarif": to_sarif}.get(fmt)
     if rendered:
         text = rendered(report)
         if out:
@@ -71,7 +71,7 @@ def _run(path: str, fmt: str, out: str | None, fail_on: str, only: str | None, s
         print_terminal(report, console, show_all=show_all, elapsed=elapsed)
         if out:
             suffix = Path(out).suffix.lower()
-            writer = {".json": to_json, ".md": to_markdown}.get(suffix, html_for_out)
+            writer = {".json": to_json, ".md": to_markdown, ".sarif": to_sarif}.get(suffix, html_for_out)
             Path(out).write_text(writer(report), encoding="utf-8")
             console.print(f"[dim]Report written to {out}[/dim]")
     sev = {f.severity for f in report.findings}
@@ -97,12 +97,13 @@ def _chunker(spec: str) -> str:
 
 @cli.command("scan")
 @click.argument("path", default=".", type=click.Path())
-@click.option("--format", "fmt", type=click.Choice(["text", "json", "md", "html"]), default="text",
-              help="Output format. json/md/html go to stdout unless --out is given.")
-@click.option("--out", "-o", type=click.Path(), help="Also write a report file (.html, .json or .md).")
+@click.option("--format", "fmt", type=click.Choice(["text", "json", "md", "html", "sarif"]), default="text",
+              help="Output format. json/md/html/sarif go to stdout unless --out is given.")
+@click.option("--out", "-o", type=click.Path(), help="Also write a report file (.html, .json, .md or .sarif).")
 @click.option("--fail-on", type=click.Choice(["error", "warn", "never"]), default="error",
               show_default=True, help="Exit 1 when findings at this level exist (for CI / pre-commit).")
-@click.option("--only", help="Comma-separated checks to run: versions,extraction,chunking,pii,metadata")
+@click.option("--only", help="Comma-separated checks to run: versions,extraction,ocr,chunking,repetition,pii,"
+                             "injection,language,metadata")
 @click.option("--skip", help="Comma-separated checks to skip.")
 @click.option("--all", "show_all", is_flag=True, help="Show every finding, including notes.")
 @click.option("--chunker", default="langchain", show_default=True, metavar="SPEC", callback=lambda c, p, v: _chunker(v),
@@ -284,6 +285,29 @@ def coverage():
         mark = ("[green]✓[/green]" if fancy(console) else "[green]+[/green]") if code in COVERED else "[dim]·[/dim]"
         console.print(f" {mark} {code:<4} {stage:<15} {name}" + (f"  [dim]{COVERED[code].split(':')[0]}[/dim]" if code in COVERED else ""))
     console.print(f"\n{len(COVERED)} of 33 checked before ingestion. The rest happen at query time or inside agents.")
+
+
+@cli.command("mcp")
+def mcp_cmd():
+    """Run the MCP server on stdio, for Claude Code, Claude Desktop, Cursor and other agents.
+
+    \b
+      claude mcp add ragpreflight -- uvx --from "ragpreflight[mcp]" ragpreflight mcp
+    """
+    try:
+        from .mcp_server import main as serve
+    except ImportError:  # pragma: no cover
+        raise click.ClickException('the MCP server needs the mcp package: pip install "ragpreflight[mcp]"') from None
+    try:
+        serve()
+    except ImportError:
+        raise click.ClickException('the MCP server needs the mcp package: pip install "ragpreflight[mcp]"') from None
+
+
+@cli.command("schema")
+def schema_cmd():
+    """Print the JSON Schema of `--format json` reports."""
+    sys.stdout.write(resources.files("ragpreflight").joinpath("schema/report.schema.json").read_text("utf-8"))
 
 
 def main() -> None:

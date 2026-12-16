@@ -6,6 +6,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .hidden import docx_hidden, html_hides, pdf_page_hidden
 from .models import Document, Page
 
 SUPPORTED = {
@@ -68,20 +69,27 @@ def _pdf_pdfium(path: Path) -> Document:
         if len(pdf) == 0:
             return Document(path, "pdf", [], read_error="PDF has no readable pages")
         pages = []
+        hidden: list[dict] = []
         for i in range(len(pdf)):
             page = pdf[i]
             try:
                 tp = page.get_textpage()
                 text = tp.get_text_range().replace("\r\n", "\n").replace("\r", "\n")
+                unmapped = _unmapped(raw, tp)
+                if text.strip():
+                    try:
+                        hidden += pdf_page_hidden(page, tp, i + 1)
+                    except Exception:  # noqa: BLE001 - hidden-text scan is best effort
+                        pass
                 tp.close()
             except Exception:  # noqa: BLE001
-                text = ""
+                text, unmapped = "", 0
             try:
                 images = sum(1 for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=3))
             except Exception:  # noqa: BLE001
                 images = 0
             page.close()
-            pages.append(Page(i + 1, text, images))
+            pages.append(Page(i + 1, text, images, unmapped=unmapped))
         info = pdf.get_metadata_dict(skip_empty=True)
     finally:
         pdf.close()
@@ -93,7 +101,20 @@ def _pdf_pdfium(path: Path) -> Document:
     date = info.get("ModDate") or info.get("CreationDate")
     if date:
         meta["date"] = _pdf_date(date)
-    return Document(path, "pdf", pages, meta)
+    return Document(path, "pdf", pages, meta, hidden=hidden)
+
+
+def _unmapped(raw, tp) -> int:
+    """Characters PDFium sees on the page but cannot map to Unicode (font without ToUnicode / .notdef)."""
+    try:
+        n = raw.FPDFText_CountChars(tp.raw)
+        if n <= 0 or n > 200_000:
+            return 0
+        get = raw.FPDFText_GetUnicode
+        h = tp.raw
+        return sum(1 for k in range(n) if get(h, k) == 0)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _pdf_pypdf(path: Path) -> Document:
@@ -168,7 +189,11 @@ def _docx(path: Path) -> Document:
     if dt:
         meta["date"] = dt.date().isoformat()
     images = sum(1 for r in d.part.rels.values() if "image" in r.reltype)
-    return Document(path, "docx", [Page(1, "\n".join(parts), images)], meta)
+    try:
+        hidden = docx_hidden(d)
+    except Exception:  # noqa: BLE001
+        hidden = []
+    return Document(path, "docx", [Page(1, "\n".join(parts), images)], meta, hidden=hidden)
 
 
 # ---------------------------------------------------------------- Markdown / text
@@ -226,9 +251,21 @@ class _HTMLText(HTMLParser):
         self.images = 0
         self._skip = 0
         self._in_title = False
+        self._stack: list[tuple[str, str | None]] = []  # (tag, hide reason) for open elements
+        self.hidden: dict[str, list[str]] = {}
+
+    VOID = {"br", "img", "meta", "link", "input", "hr", "area", "base", "col", "embed", "source", "wbr"}
+
+    def _hide_reason(self) -> str | None:
+        for _, why in reversed(self._stack):
+            if why:
+                return why
+        return None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag not in self.VOID:
+            self._stack.append((tag, html_hides(tag, a)))
         if tag in self.SKIP:
             self._skip += 1
         elif tag == "title":
@@ -243,6 +280,10 @@ class _HTMLText(HTMLParser):
             self.out.append("\n")
 
     def handle_endtag(self, tag):
+        for j in range(len(self._stack) - 1, -1, -1):
+            if self._stack[j][0] == tag:
+                del self._stack[j:]
+                break
         if tag in self.SKIP and self._skip:
             self._skip -= 1
         elif tag == "title":
@@ -254,6 +295,9 @@ class _HTMLText(HTMLParser):
         if self._in_title:
             self.meta.setdefault("title", data.strip())
             return
+        why = self._hide_reason()
+        if why and data.strip():
+            self.hidden.setdefault(why, []).append(data.strip())
         self.out.append(data)
 
 
@@ -266,4 +310,6 @@ def _html(path: Path) -> Document:
     for alias in ("last-modified", "date", "dc.date"):
         if alias in meta:
             meta.setdefault("date", meta[alias])
-    return Document(path, "html", [Page(1, text, p.images)], meta)
+    hidden = [{"page": 1, "how": k, "text": re.sub(r"\s+", " ", " ".join(v))[:2000]}
+              for k, v in p.hidden.items() if len(re.findall(r"\w", " ".join(v))) >= 3]
+    return Document(path, "html", [Page(1, text, p.images)], meta, hidden=hidden)

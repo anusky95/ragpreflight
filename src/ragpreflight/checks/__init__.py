@@ -20,8 +20,9 @@ from pathlib import Path
 
 from ..models import Document, Finding, Severity
 
-PER_DOC = ("extraction", "chunking", "pii")
-CORPUS = ("versions", "metadata")
+PER_DOC = ("extraction", "chunking", "pii", "repetition", "language", "injection")
+CORPUS = ("versions", "metadata", "ocr")
+# per-document modules may also expose run_corpus(docs, root) for a corpus-level summary
 
 
 def rel(path: Path, root: Path) -> str:
@@ -56,9 +57,19 @@ def locate(doc: Document, snippet: str) -> str:
 
 
 def all_checks():
-    from . import chunking, extraction, metadata, pii, versions
+    from . import (
+        chunking,
+        extraction,
+        injection,
+        language,
+        metadata,
+        ocr,
+        pii,
+        repetition,
+        versions,
+    )
 
-    return [versions, extraction, chunking, pii, metadata]
+    return [versions, extraction, ocr, chunking, repetition, pii, injection, language, metadata]
 
 
 def _selected(names, only, skip):
@@ -90,7 +101,16 @@ def run_corpus(docs: list[Document], root: Path, only: set[str] | None = None,
     out: list[Finding] = []
     for mod in _selected(CORPUS, only, skip):
         out.extend(_safe(mod, readable, root))
+    for mod in _selected(PER_DOC, only, skip):
+        if hasattr(mod, "run_corpus"):
+            out.extend(_safe(_Corpus(mod), readable, root))
     return out
+
+
+class _Corpus:
+    def __init__(self, mod):
+        self.NAME = mod.NAME
+        self.run = mod.run_corpus
 
 
 def run_all(docs: list[Document], root: Path, only: set[str] | None = None,
