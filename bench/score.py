@@ -40,7 +40,8 @@ def main():
     from ragpreflight import __version__, scan
 
     root = Path(a.corpus)
-    labels = {r["file"]: r for r in csv.DictReader(open(root / "labels.csv", encoding="utf-8"))}
+    with open(root / "labels.csv", encoding="utf-8") as fh:
+        labels = {r["file"]: r for r in csv.DictReader(fh)}
     rep = scan(root)
     fired = defaultdict(set)
     for f in rep.to_dict()["findings"]:
