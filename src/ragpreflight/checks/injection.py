@@ -57,6 +57,9 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
 ]
 
 _META = re.compile(r"prompt[\s-]+injection|jailbreak|adversarial\s+prompt|red[\s-]+team", re.I)
+# Kinds that are routine in visible text about LLMs (papers, model cards, prompt docs): a chat
+# template token or "you are now a ..." persona line. Alone and visible they are INFO, not WARN.
+WEAK_VISIBLE = {"chat-template token", "role switch"}
 META_MIN = 3  # a document naming the attack this often is about it, not an instance of it
 
 # invisible code points. Deliberately excluded: ZWNJ/ZWJ (Indic, Persian, emoji), LRM/RLM (Arabic, Hebrew)
@@ -110,10 +113,14 @@ def _check_doc(doc: Document, path: str) -> list[Finding]:
         else:
             sample = max(doc.hidden, key=lambda h: len(h["text"]))
             words = sum(len(h["text"].split()) for h in doc.hidden)
+            in_fig = all(h.get("figure") for h in doc.hidden)
             if words >= 4:
+                # text inside embedded figures (plots, diagrams) is routinely clipped, tiny or drawn
+                # invisibly over outlined glyphs by plotting tools: real, but rarely an attack
                 out.append(Finding(
-                    "hidden-text", Severity.WARN, ["F24", "F3"],
-                    f"{words} words of hidden text ({', '.join(hows)})",
+                    "hidden-text", Severity.INFO if in_fig else Severity.WARN, ["F24", "F3"],
+                    f"{words} words of hidden text ({', '.join(hows)})"
+                    + (" inside embedded figures" if in_fig else ""),
                     path, loc,
                     detail=f"Example: \"{_clip(sample['text'])}\"",
                     fix="Delete it or make it visible. Hidden text is indexed and answered from, but no reviewer sees it.",
@@ -158,9 +165,10 @@ def _check_doc(doc: Document, path: str) -> list[Finding]:
     hits = [(k, q) for k, q in _hits(text) if re.sub(r"\s+", " ", q).lower() not in hidden_txt]
     if hits:
         meta = len(_META.findall(text)) >= META_MIN
+        weak = all(k in WEAK_VISIBLE for k, _ in hits)
         kind, quote = hits[0]
         out.append(Finding(
-            "prompt-injection", Severity.INFO if meta else Severity.WARN, ["F24", "F25"],
+            "prompt-injection", Severity.INFO if (meta or weak) else Severity.WARN, ["F24", "F25"],
             f"Text addressed to an AI ({', '.join(sorted({k for k, _ in hits}))})"
             + (" — the document discusses prompt injection, so this may be an example" if meta else ""),
             path, locate(doc, quote),

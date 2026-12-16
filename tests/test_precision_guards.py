@@ -151,3 +151,12 @@ def test_english_with_many_ids_is_not_low_dictionary_garbage():
     ids = " ".join(f"bcd{c}fg" for c in "klmnpqrstvwxz" * 4)  # vowel-less ids, ~12% of tokens
     text = (PROSE * 12) + "\n" + ids
     assert [f for f in extraction.run([doc("a.txt", text, fmt="txt")], ROOT) if f.check == "extraction-garbled"] == []
+
+
+def test_chunk_garbled_uses_the_document_signals():
+    """chunks_lint used its own looser regex: control chars standing in for lost bullets counted as
+    garbage. It now shares the document check's patterns."""
+    from ragpreflight.chunks_lint import _GARBLED
+
+    assert len(_GARBLED.findall("a� b (cid:3) cafÃ© x\x01y")) == 4
+    assert _GARBLED.findall("\n\x01 first\n\x01 second\n\x01 third") == []

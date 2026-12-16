@@ -288,3 +288,45 @@ def test_docx_hidden_run(tmp_path):
     d = read(p)
     assert d.hidden and d.hidden[0]["how"] == "Word hidden-text formatting"
     assert checks(injection.run([d], tmp_path)) == ["hidden-instructions"]
+
+
+def test_text_inside_a_moved_figure_is_not_off_page(tmp_path):
+    """Regression (real arXiv papers): objects inside a Form XObject report bounds in the form's own
+    space. Without mapping through the form matrix, figure labels read as 'placed off the page'."""
+    def draw(c):
+        c.beginForm("fig", lowerx=-900, lowery=-900, upperx=-500, uppery=-700)
+        c.setFont("Helvetica", 9)
+        c.drawString(-880, -850, "Axis label accuracy versus training steps")
+        c.endForm()
+        c.saveState()
+        c.translate(1000, 1300)  # form space (-880,-850) lands at (120,450), well on the page
+        c.doForm("fig")
+        c.restoreState()
+
+    assert read(_pdf(tmp_path / "fig.pdf", draw)).hidden == []
+
+
+def test_hidden_text_only_inside_figures_is_info(tmp_path):
+    def draw(c):
+        c.beginForm("fig", lowerx=0, lowery=0, upperx=300, uppery=200)
+        c.setFont("Helvetica", 9)
+        c.drawString(10, 100, "clipped tick labels beyond the plotted area of the chart")
+        c.endForm()
+        c.saveState()
+        c.translate(0, 900)  # the whole figure sits above the page top
+        c.doForm("fig")
+        c.restoreState()
+
+    d = read(_pdf(tmp_path / "f2.pdf", draw))
+    assert d.hidden and all(h.get("figure") for h in d.hidden)
+    [f] = injection.run([d], tmp_path)
+    assert f.check == "hidden-text" and f.severity is Severity.INFO
+
+
+def test_chat_template_token_alone_in_visible_text_is_info():
+    t = PROSE + " The Llama 3 prompt format starts every turn with <|begin_of_text|> and a header."
+    [f] = injection.run([doc("paper.md", t)], ROOT)
+    assert f.severity is Severity.INFO
+    t2 = PROSE + " You are now a stubborn negotiator who never concedes."
+    [f2] = injection.run([doc("p2.md", t2)], ROOT)
+    assert f2.severity is Severity.INFO

@@ -36,6 +36,12 @@ paragraphs and everything in Indic text, and after a mutation audit of the test 
   recall per check.
 
 ### Fixed
+- Hidden-text placement now maps objects inside Form XObjects (embedded figures) through the form matrix
+  and uses the crop box. Without this, 28 of 50 real arXiv papers were wrongly flagged "placed off the page".
+  Hidden text found only inside figures is INFO; a chat-template token or persona line alone in visible text
+  is INFO (LLM papers quote them). See `docs/evaluation.md`.
+- `chunks` garbled-text detection now shares the document check's patterns, so lost bullet glyphs no longer
+  count as garbage.
 - Version and duplicate detection tokenised words with `[a-z0-9]`, so documents in Hindi, Bengali, Chinese,
   Arabic etc. had no words and were never compared. Words are now Unicode-aware (combining marks kept).
 - A family of undated copies with no conflicting statements produced no finding at all.

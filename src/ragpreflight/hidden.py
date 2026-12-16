@@ -28,11 +28,60 @@ OCR_LAYER_COVER = 0.5  # an image covering this share of the page makes invisibl
 MAX_OBJECTS_PER_PAGE = 20_000  # stop walking pathological pages
 
 
-def _bounds(raw, obj) -> tuple[float, float, float, float] | None:
+Matrix = tuple[float, float, float, float, float, float]
+IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+MAX_FORM_DEPTH = 6
+
+
+def _mul(m: Matrix, n: Matrix) -> Matrix:
+    """m then n (PDF row-vector convention: p' = p * m * n)."""
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F)
+
+
+def _det_scale(m: Matrix) -> float:
+    det = abs(m[0] * m[3] - m[1] * m[2])
+    return det ** 0.5 if det > 0 else 0.0
+
+
+def _walk(raw, page):
+    """Yield (raw object, type, form-to-page matrix) for every object, descending into
+    Form XObjects. Bounds of an object inside a form are in the form's space, so they
+    must be mapped through every enclosing form's matrix to compare against the page box."""
+    count = [0]
+
+    def rec(get, n, m, depth):
+        for i in range(n):
+            count[0] += 1
+            if count[0] > MAX_OBJECTS_PER_PAGE:
+                return
+            o = get(i)
+            if not o:
+                continue
+            t = raw.FPDFPageObj_GetType(o)
+            yield o, t, m
+            if t == raw.FPDF_PAGEOBJ_FORM and depth < MAX_FORM_DEPTH:
+                fm = raw.FS_MATRIX()
+                own = (fm.a, fm.b, fm.c, fm.d, fm.e, fm.f) if raw.FPDFPageObj_GetMatrix(o, fm) else IDENTITY
+                yield from rec(lambda j, o=o: raw.FPDFFormObj_GetObject(o, j),
+                               raw.FPDFFormObj_CountObjects(o), _mul(own, m), depth + 1)
+
+    pr = page.raw
+    yield from rec(lambda i: raw.FPDFPage_GetObject(pr, i), raw.FPDFPage_CountObjects(pr), IDENTITY, 0)
+
+
+def _bounds(raw, obj, m: Matrix = IDENTITY) -> tuple[float, float, float, float] | None:
     x0, y0, x1, y1 = (ctypes.c_float() for _ in range(4))
     if not raw.FPDFPageObj_GetBounds(obj, x0, y0, x1, y1):
         return None
-    return x0.value, y0.value, x1.value, y1.value
+    box = (x0.value, y0.value, x1.value, y1.value)
+    if m == IDENTITY:
+        return box
+    a, b, c, d, e, f = m
+    pts = [(x * a + y * c + e, x * b + y * d + f) for x in (box[0], box[2]) for y in (box[1], box[3])]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _fill(raw, obj) -> tuple[int, int, int, int] | None:
@@ -69,29 +118,24 @@ def pdf_page_hidden(page, textpage, page_no: int) -> list[dict]:
 
     try:
         w, h = page.get_size()
+        px0, py0, px1, py1 = page.get_bbox()  # crop box, in page space (origin may not be 0,0)
     except Exception:  # noqa: BLE001
         return []
     page_area = max(w * h, 1.0)
-    texts: list[tuple[int, tuple, tuple | None, float, object]] = []
+    texts: list[tuple[int, tuple, tuple | None, float, object, bool]] = []
     covers: list[tuple[float, float, float, float]] = []
     image_area = 0.0
-    n = 0
-    for obj in page.get_objects(max_depth=3):
-        n += 1
-        if n > MAX_OBJECTS_PER_PAGE:
-            break
-        o = obj.raw
-        t = obj.type
+    for o, t, m in _walk(raw, page):
         if t == raw.FPDF_PAGEOBJ_TEXT:
-            bb = _bounds(raw, o)
+            bb = _bounds(raw, o, m)
             if bb is None:
                 continue
             mode = raw.FPDFTextObj_GetTextRenderMode(o)
             size = ctypes.c_float()
-            fs = size.value * _scale(raw, o) if raw.FPDFTextObj_GetFontSize(o, size) else 12.0
-            texts.append((mode, bb, _fill(raw, o), fs, o))
+            fs = size.value * _scale(raw, o) * _det_scale(m) if raw.FPDFTextObj_GetFontSize(o, size) else 12.0
+            texts.append((mode, bb, _fill(raw, o), fs, o, m != IDENTITY))
         elif t == raw.FPDF_PAGEOBJ_IMAGE:
-            bb = _bounds(raw, o)
+            bb = _bounds(raw, o, m)
             if bb:
                 covers.append(bb)
                 image_area += max(0.0, (bb[2] - bb[0])) * max(0.0, (bb[3] - bb[1]))
@@ -99,23 +143,23 @@ def pdf_page_hidden(page, textpage, page_no: int) -> list[dict]:
             fill_mode, stroke = ctypes.c_int(), ctypes.c_int()
             if raw.FPDFPath_GetDrawMode(o, fill_mode, stroke) and fill_mode.value:
                 c = _fill(raw, o)
-                bb = _bounds(raw, o)
+                bb = _bounds(raw, o, m)
                 if bb and c and not (c[0] >= WHITE and c[1] >= WHITE and c[2] >= WHITE) and c[3] > 0:
                     covers.append(bb)
         elif t == raw.FPDF_PAGEOBJ_SHADING:
-            bb = _bounds(raw, o)
+            bb = _bounds(raw, o, m)
             if bb:
                 covers.append(bb)
     ocr_layer = image_area / page_area >= OCR_LAYER_COVER
-    found: dict[str, list[str]] = {}
+    found: dict[tuple[str, bool], list[str]] = {}
     invisible = {raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP}
-    for mode, bb, color, fs, o in texts:
+    for mode, bb, color, fs, o, in_form in texts:
         cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
         how = None
         if mode in invisible:
             if not ocr_layer:
                 how = "invisible render mode"
-        elif bb[2] < 0 or bb[0] > w or bb[3] < 0 or bb[1] > h:
+        elif bb[2] < px0 or bb[0] > px1 or bb[3] < py0 or bb[1] > py1:
             how = "placed off the page"
         elif 0 < fs < TINY_PT:
             how = f"tiny font (<{TINY_PT:g}pt)"
@@ -130,14 +174,17 @@ def pdf_page_hidden(page, textpage, page_no: int) -> list[dict]:
         s = _text(raw, o, textpage)
         if not s.strip():
             continue
-        cur = found.setdefault(how, [])
+        cur = found.setdefault((how, in_form), [])
         if sum(len(x) for x in cur) < MAX_TEXT_PER_PAGE:
             cur.append(s)
     out = []
-    for how, parts in found.items():
+    for (how, in_form), parts in found.items():
         txt = re.sub(r"\s+", " ", " ".join(parts)).strip()
         if len(re.findall(r"\w", txt)) >= 3:
-            out.append({"page": page_no, "how": how, "text": txt[:MAX_TEXT_PER_PAGE]})
+            h = {"page": page_no, "how": how, "text": txt[:MAX_TEXT_PER_PAGE]}
+            if in_form:
+                h["figure"] = True  # inside an embedded figure (Form XObject)
+            out.append(h)
     return out
 
 
