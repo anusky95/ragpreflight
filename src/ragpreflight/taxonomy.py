@@ -47,14 +47,21 @@ MODES: dict[str, tuple[str, str, str]] = {
 # What ragpreflight checks *before* ingestion, and which modes those checks target.
 # Modes not listed here happen at query time or inside agents; use eval / tracing tools for them.
 COVERED: dict[str, str] = {
-    "F1": "version-stale: older copies of the same document still in the corpus",
+    "F1": "version-stale, version-unordered, duplicate, duplicate-near: older or extra copies of the same document",
     "F2": "extraction-empty: files that yield no usable text",
-    "F3": "extraction-scanned, extraction-garbled, extraction-table: text that won't survive parsing",
+    "F3": "extraction-scanned, extraction-garbled, extraction-ocr-noise, extraction-unmapped-glyphs, script-broken, "
+          "script-legacy-font, extraction-table: text that won't survive parsing",
+    "F5": "extraction-ocr-noise, script-broken: corrupted words that tokenise into fragments",
     "F4": "extraction-images: image-heavy pages whose content is lost as text",
-    "F7": "chunk-split: qualifiers ('not', 'unless', 'before') that land at a chunk start",
+    "F7": "chunk-split, duplicate-content: qualifiers cut from their claim; repeated passages that become extra chunks",
+    "F8": "language-mixed, language-profile: scripts your embedding model and tokenizer must support",
+    "F11": "duplicate-near, duplicate-content: copies that crowd distinct passages out of the top-k",
     "F14": "version-conflict: numbers or negations that disagree across versions",
     "F21": "metadata-missing: no date / owner / source, so answers can't be traced or aged",
     "F23": "pii, secret: personal data and credentials that would be retrievable",
+    "F24": "hidden-instructions, hidden-text, unicode-smuggling, invisible-chars, prompt-injection: content aimed at "
+           "the model, not the reader",
+    "F25": "hidden-instructions, prompt-injection, secret: content that can make an agent act outside policy",
 }
 
 

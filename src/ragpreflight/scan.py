@@ -53,9 +53,12 @@ def verdict(findings: list[Finding]) -> str:
 
 ORDER = {Severity.ERROR: 0, Severity.WARN: 1, Severity.INFO: 2}
 # Within a severity, show what does the most damage first.
-IMPACT = ["version-conflict", "secret", "version-stale", "pii", "unreadable", "extraction-scanned",
-          "extraction-empty", "duplicate", "version-period-twins", "extraction-garbled", "chunk-split",
-          "extraction-table", "extraction-images", "chunk-table-split"]
+IMPACT = ["hidden-instructions", "unicode-smuggling", "version-conflict", "secret", "version-stale", "pii",
+          "unreadable", "extraction-scanned", "extraction-empty", "script-legacy-font", "duplicate",
+          "version-unordered", "duplicate-near", "version-period-twins", "prompt-injection", "hidden-text",
+          "extraction-garbled", "extraction-ocr-noise", "script-broken", "duplicate-content", "invisible-chars",
+          "extraction-unmapped-glyphs", "chunk-split", "extraction-table", "extraction-images", "chunk-table-split",
+          "language-mixed", "language-profile"]
 PARALLEL_MIN_FILES = 8
 
 

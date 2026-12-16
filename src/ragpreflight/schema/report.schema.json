@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/anusky95/ragpreflight/blob/main/src/ragpreflight/schema/report.schema.json",
+  "title": "ragpreflight report",
+  "description": "Output of `ragpreflight scan --format json` and `Report.to_dict()`. Additive changes keep schema_version 1.x.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool",
+    "version",
+    "root",
+    "score",
+    "verdict",
+    "counts",
+    "documents",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\."
+    },
+    "tool": {
+      "const": "ragpreflight"
+    },
+    "version": {
+      "type": "string"
+    },
+    "root": {
+      "type": "string"
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "verdict": {
+      "enum": [
+        "READY",
+        "REVIEW",
+        "NOT READY"
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "integer"
+        },
+        "warn": {
+          "type": "integer"
+        },
+        "info": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error",
+        "warn",
+        "info"
+      ]
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "format",
+          "pages",
+          "words",
+          "verdict",
+          "findings"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "pdf",
+              "docx",
+              "md",
+              "txt",
+              "html"
+            ]
+          },
+          "pages": {
+            "type": "integer"
+          },
+          "words": {
+            "type": "integer"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "read_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "enum": [
+              "READY",
+              "REVIEW",
+              "NOT READY"
+            ]
+          },
+          "findings": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "check",
+          "severity",
+          "f_codes",
+          "title",
+          "path",
+          "fingerprint"
+        ],
+        "properties": {
+          "check": {
+            "type": "string",
+            "description": "Stable finding id, e.g. version-conflict, hidden-instructions"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warn",
+              "info"
+            ]
+          },
+          "f_codes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^F([1-9]|[12][0-9]|3[0-3])$"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          }
+        }
+      }
+    }
+  }
+}

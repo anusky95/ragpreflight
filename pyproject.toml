@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ragpreflight"
-version = "0.3.0"
-description = "Lint your knowledge before your agent reads it. Offline checks for stale versions, conflicting facts, broken extraction, risky chunk splits and PII — for RAG, LLM wikis and OKF."
+version = "0.4.0"
+description = "Lint your knowledge before your agent reads it. Offline checks for stale and conflicting versions, broken extraction and OCR, repeated content, broken scripts, hidden prompt injection, risky chunk splits and PII. CLI, Python API, MCP server, SARIF."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [{ name = "Anupama Garani" }]
-keywords = ["rag", "llm", "agents", "knowledge-base", "llm-wiki", "okf", "data-quality", "lint", "retrieval", "rag-failure-modes"]
+keywords = ["rag", "llm", "agents", "mcp", "mcp-server", "prompt-injection", "ocr", "multilingual", "sarif", "knowledge-base", "llm-wiki", "okf", "data-quality", "lint", "retrieval", "rag-failure-modes"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -36,12 +36,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff>=0.6"]
+dev = ["pytest>=8.0", "ruff>=0.6", "reportlab>=4.0", "jsonschema>=4.0", "mcp>=1.10"]
+mcp = ["mcp>=1.10"]  # `ragpreflight mcp`: MCP server for Claude Code, Cursor and other agents
 chat = ["anthropic>=0.70"]  # Claude answers in `ragpreflight ab` / `demo --chat`
 chunkers = ["langchain-text-splitters>=0.3", "tiktoken>=0.7"]  # real LangChain splitter + exact token windows
 
 [project.scripts]
 ragpreflight = "ragpreflight.cli:main"
+ragpreflight-mcp = "ragpreflight.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/anusky95/ragpreflight"

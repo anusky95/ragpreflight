@@ -1,5 +1,5 @@
 name: "ragpreflight"
-description: "Lint your knowledge base before your AI reads it: stale versions, conflicting facts, scanned pages, risky chunk splits, PII."
+description: "Lint your knowledge base before your AI reads it: stale or conflicting versions, OCR damage, hidden prompt injection, PII."
 author: "Anupama Garani"
 branding:
   icon: "check-circle"
@@ -15,6 +15,9 @@ inputs:
   version:
     description: "ragpreflight version to install (default: latest)"
     default: ""
+  sarif:
+    description: "Also write ragpreflight.sarif for github/codeql-action/upload-sarif (true/false)"
+    default: "false"
 
 outputs:
   verdict:
@@ -23,6 +26,9 @@ outputs:
   score:
     description: "Readiness score 0-100"
     value: ${{ steps.scan.outputs.score }}
+  sarif-file:
+    description: "Path of the SARIF file when sarif is true"
+    value: ${{ steps.scan.outputs.sarif-file }}
 
 runs:
   using: "composite"
@@ -41,4 +47,8 @@ runs:
         cat ragpreflight-report.md >> "$GITHUB_STEP_SUMMARY"
         ragpreflight scan "${{ inputs.path }}" --format json --out ragpreflight-report.json --fail-on never > /dev/null
         python -c "import json;d=json.load(open('ragpreflight-report.json'));print(f\"verdict={d['verdict']}\");print(f\"score={d['score']}\")" >> "$GITHUB_OUTPUT"
+        if [ "${{ inputs.sarif }}" = "true" ]; then
+          ragpreflight scan "${{ inputs.path }}" --format sarif --out ragpreflight.sarif --fail-on never > /dev/null
+          echo "sarif-file=ragpreflight.sarif" >> "$GITHUB_OUTPUT"
+        fi
         exit $code

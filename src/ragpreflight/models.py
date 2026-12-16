@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
+SCHEMA_VERSION = "1.0"  # JSON report schema (src/ragpreflight/schema/report.schema.json)
+
 
 class Severity(str, Enum):
     ERROR = "error"  # will cause wrong answers; fix before ingesting
@@ -64,9 +66,18 @@ class Finding:
     fix: str = ""  # what to do about it
     related: list[str] = field(default_factory=list)  # other files involved
 
+    @property
+    def fingerprint(self) -> str:
+        """Stable id for baselines / suppressions / SARIF: same check, file and location -> same id."""
+        import hashlib
+
+        key = "\x1f".join((self.check, self.path, self.location, ",".join(sorted(self.related))))
+        return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
     def to_dict(self) -> dict:
         d = asdict(self)
         d["severity"] = self.severity.value
+        d["fingerprint"] = self.fingerprint
         return d
 
 
@@ -86,8 +97,22 @@ class Report:
 
     def to_dict(self) -> dict:
         from . import __version__
+        from .checks import rel
+
+        by_doc: dict[str, list[Finding]] = {}
+        for f in self.findings:
+            for p in [f.path, *(f.related if f.check.startswith("version-conflict") else [])]:
+                by_doc.setdefault(p, []).append(f)
+        root = Path(self.root)
+
+        def doc_verdict(d: Document) -> str:
+            if d.read_error:
+                return "NOT READY"
+            sev = {f.severity for f in by_doc.get(rel(d.path, root), [])}
+            return "NOT READY" if Severity.ERROR in sev else "REVIEW" if Severity.WARN in sev else "READY"
 
         return {
+            "schema_version": SCHEMA_VERSION,
             "tool": "ragpreflight",
             "version": __version__,
             "root": self.root,
@@ -102,6 +127,8 @@ class Report:
                     "words": d.word_count,
                     "metadata": d.metadata,
                     "read_error": d.read_error,
+                    "verdict": doc_verdict(d),
+                    "findings": len(by_doc.get(rel(d.path, root), [])),
                 }
                 for d in self.documents
             ],

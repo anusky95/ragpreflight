@@ -19,6 +19,11 @@ TAG = {
     "chunk-split": "SPLIT", "chunk-orphan-heading": "HEADING", "chunk-table-split": "TABLE SPLIT",
     "pii": "PII", "secret": "SECRET", "metadata-no-date": "NO DATE", "metadata-no-owner": "NO OWNER",
     "metadata-placeholder": "PLACEHOLDER", "metadata-old": "OLD", "unreadable": "UNREADABLE",
+    "extraction-ocr-noise": "OCR NOISE", "duplicate-content": "REPEATED", "duplicate-near": "NEAR DUP",
+    "version-unordered": "UNORDERED", "script-legacy-font": "LEGACY FONT", "script-broken": "BROKEN SCRIPT",
+    "extraction-unmapped-glyphs": "LOST GLYPHS", "language-mixed": "MIXED LANG", "language-profile": "LANGUAGES",
+    "hidden-instructions": "HIDDEN PROMPT", "hidden-text": "HIDDEN TEXT", "unicode-smuggling": "SMUGGLED",
+    "invisible-chars": "INVISIBLE", "prompt-injection": "INJECTION",
 }
 ICON = {Severity.ERROR: ("✗", "bold red"), Severity.WARN: ("!", "bold yellow"), Severity.INFO: ("·", "dim")}
 VERDICT_STYLE = {"READY": "bold green", "REVIEW": "bold yellow", "NOT READY": "bold red"}
@@ -73,7 +78,7 @@ def print_terminal(report: Report, console: Console | None = None, show_all: boo
             icon = "x"
         line = Text()
         line.append(f" {icon} ", style=style)
-        line.append(f"{tag(f):<11}", style=style)
+        line.append(f"{tag(f):<13}", style=style)
         line.append(f.title)
         c.print(line)
         sub = Text("               ")
@@ -114,6 +119,53 @@ def print_terminal(report: Report, console: Console | None = None, show_all: boo
 # ------------------------------------------------------------------ JSON / Markdown
 def to_json(report: Report) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
+
+
+_SARIF_LEVEL = {Severity.ERROR: "error", Severity.WARN: "warning", Severity.INFO: "note"}
+
+
+def to_sarif(report: Report) -> str:
+    """SARIF 2.1.0, for GitHub code scanning and any SARIF viewer."""
+    import re
+
+    from .taxonomy import MODES
+
+    rules: dict[str, dict] = {}
+    results = []
+    for f in report.findings:
+        if f.check not in rules:
+            rules[f.check] = {
+                "id": f.check,
+                "name": "".join(w.capitalize() for w in f.check.split("-")),
+                "shortDescription": {"text": f.check.replace("-", " ")},
+                "helpUri": PAPER_URL,
+                "properties": {"tags": [f"{c} {MODES[c][1]}" for c in f.f_codes if c in MODES]},
+            }
+        loc: dict = {"physicalLocation": {"artifactLocation": {"uri": f.path or "."}}}
+        m = re.search(r"line (\d+)", f.location or "")
+        if m:
+            loc["physicalLocation"]["region"] = {"startLine": int(m.group(1))}
+        msg = f.title + (f"\n{f.detail}" if f.detail else "") + (f"\nFix: {f.fix}" if f.fix else "")
+        results.append({
+            "ruleId": f.check,
+            "level": _SARIF_LEVEL[f.severity],
+            "message": {"text": msg},
+            "locations": [loc],
+            "partialFingerprints": {"ragpreflight/v1": f.fingerprint},
+            "properties": {"failureModes": f.f_codes, "related": f.related, "location": f.location},
+        })
+    doc = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "ragpreflight", "version": __version__,
+                                "informationUri": "https://github.com/anusky95/ragpreflight",
+                                "rules": list(rules.values())}},
+            "results": results,
+            "properties": {"verdict": report.verdict, "score": report.score},
+        }],
+    }
+    return json.dumps(doc, indent=2, ensure_ascii=False)
 
 
 def to_markdown(report: Report) -> str:
