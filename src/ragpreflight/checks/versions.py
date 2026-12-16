@@ -47,7 +47,7 @@ NAME_SIM_MIN = 0.2          # shingle Jaccard needed when the filename key match
 PERIOD_SIM_MIN = 0.1        # ... or this, when the names differ only by a period (year/quarter/FY)
 PERIOD_REVISION_SIM = 0.5   # same-key period family at/above this (and no report keyword) => revisions
 NAME_COMPAT_MIN = 0.5       # token Jaccard of filename keys for "compatible" names
-NEAR_DUP_SIM = 0.8          # shingle Jaccard for "near-duplicate" between files that are not versions
+NEAR_DUP_SIM = 0.75         # near-duplicate Jaccard on word 5-shingles (FineWeb's MinHash dedup target)
 MIN_DOC_WORDS = 20          # documents shorter than this are ignored for families
 MIN_DUP_WORDS = 10          # and for exact-duplicate detection
 OPH_BINS = 32               # one-permutation MinHash bins
